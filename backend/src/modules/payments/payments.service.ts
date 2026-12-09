@@ -343,6 +343,166 @@ export class PaymentsService implements OnModuleInit {
     return { eventType, paymentIntentId };
   }
 
+  private async confirmPaymentSucceeded(payment: PaymentDocument) {
+    const now = new Date();
+    const bookingModel: Model<any> =
+      payment.bookingType === 'flight' ? this.flightBookingModel : this.hotelBookingModel;
+
+    const transitionedBooking = await bookingModel.findOneAndUpdate(
+      {
+        _id: payment.bookingId,
+        status: BookingLifecycleStatus.PENDING_PAYMENT,
+        holdExpiresAt: { $gt: now },
+      },
+      {
+        $set: {
+          status: BookingLifecycleStatus.CONFIRMED,
+          confirmedAt: now,
+        },
+      },
+      { new: true },
+    );
+
+    if (!transitionedBooking) {
+      const currentBooking: any = await this.getBookingDocument(
+        payment.bookingType,
+        payment.bookingId.toString(),
+      );
+      if (currentBooking.status === BookingLifecycleStatus.CONFIRMED) {
+        if (payment.status !== 'succeeded') {
+          payment.status = 'succeeded';
+          await payment.save();
+        }
+        return {
+          message: 'Webhook already processed (idempotent); booking is Confirmed.',
+          payment,
+          bookingReference: currentBooking.bookingReference,
+          bookingStatus: currentBooking.status,
+        };
+      }
+
+      payment.status = 'cancelled';
+      await payment.save();
+      // Delegate hold expiration & inventory release to the atomic sweeper so seats/locks are NEVER leaked!
+      await this.sweepExpiredHolds(payment.bookingType);
+      throw new BadRequestException('Payment arrived after hold expired; booking was not confirmed and inventory was released.');
+    }
+
+    payment.status = 'succeeded';
+    await payment.save();
+
+    if (payment.bookingType === 'flight') {
+      await this.flightModel.updateOne(
+        {
+          _id: transitionedBooking.outboundFlightId,
+          'cabins.category': transitionedBooking.cabinCategory,
+        },
+        {
+          $inc: {
+            'cabins.$.heldSeats': -transitionedBooking.seatsReserved,
+            'cabins.$.bookedSeats': transitionedBooking.seatsReserved,
+          },
+        },
+      );
+      if (transitionedBooking.returnFlightId) {
+        await this.flightModel.updateOne(
+          {
+            _id: transitionedBooking.returnFlightId,
+            'cabins.category': transitionedBooking.cabinCategory,
+          },
+          {
+            $inc: {
+              'cabins.$.heldSeats': -transitionedBooking.seatsReserved,
+              'cabins.$.bookedSeats': transitionedBooking.seatsReserved,
+            },
+          },
+        );
+      }
+
+      await this.notificationsService.createNotification({
+        userId: transitionedBooking.userId,
+        title: `Flight Booking Confirmed (${transitionedBooking.bookingReference})`,
+        message: `Your flight booking ${transitionedBooking.bookingReference} is now Confirmed! You can download your e-ticket anytime.`,
+        type: 'booking_confirmed',
+        metadata: {
+          bookingId: transitionedBooking._id.toString(),
+          bookingReference: transitionedBooking.bookingReference,
+        },
+      });
+    } else {
+      await this.roomModel.updateMany(
+        {
+          _id: { $in: transitionedBooking.roomIds },
+          'activeLocks.bookingReference': transitionedBooking.bookingReference,
+        },
+        {
+          $set: {
+            'activeLocks.$.lockType': 'confirmed',
+            'activeLocks.$.expiresAt': null,
+          },
+        },
+      );
+
+      await this.notificationsService.createNotification({
+        userId: transitionedBooking.userId,
+        title: `Hotel Reservation Confirmed (${transitionedBooking.bookingReference})`,
+        message: `Your hotel reservation ${transitionedBooking.bookingReference} is now Confirmed for ${transitionedBooking.nights} night(s).`,
+        type: 'booking_confirmed',
+        metadata: {
+          bookingId: transitionedBooking._id.toString(),
+          bookingReference: transitionedBooking.bookingReference,
+        },
+      });
+    }
+
+    return {
+      message: 'Webhook signature verified: payment succeeded and booking set to Confirmed (PAY-01, FLT-23, HTL-17).',
+      payment,
+      bookingReference: transitionedBooking.bookingReference,
+      bookingStatus: transitionedBooking.status,
+    };
+  }
+
+  async confirmTestPayment(userId: string, paymentId: string) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new ForbiddenException(
+        'Test-mode payment confirmation endpoint is disabled in production.',
+      );
+    }
+    if (process.env.STRIPE_SECRET_KEY?.startsWith('sk_live_')) {
+      throw new ForbiddenException(
+        'Test-mode payment confirmation endpoint is disabled when a live Stripe key is configured.',
+      );
+    }
+    // If a real Stripe test key is active, require explicit opt-in flag ALLOW_TEST_PAYMENT_CONFIRM=true
+    if (this.stripe && process.env.ALLOW_TEST_PAYMENT_CONFIRM !== 'true') {
+      throw new ForbiddenException(
+        'Stripe client is active. Set ALLOW_TEST_PAYMENT_CONFIRM=true in .env to allow dev test shortcut, or confirm via Stripe webhook.',
+      );
+    }
+    if (!Types.ObjectId.isValid(paymentId)) {
+      throw new BadRequestException('Invalid payment ID.');
+    }
+
+    const payment = await this.paymentModel.findById(paymentId);
+    if (!payment) {
+      throw new NotFoundException('Payment not found.');
+    }
+    if (payment.userId.toString() !== userId) {
+      throw new ForbiddenException('You can only confirm your own test payments.');
+    }
+    if (payment.status === 'succeeded') {
+      return this.confirmPaymentSucceeded(payment);
+    }
+    if (payment.status !== 'pending' && payment.status !== 'processing') {
+      throw new BadRequestException(
+        `Cannot confirm a payment in '${payment.status}' status. Please retry or initiate a new payment.`,
+      );
+    }
+
+    return this.confirmPaymentSucceeded(payment);
+  }
+
   async handleWebhook(rawBody: Buffer | undefined, payload: any, signatureHeader?: string) {
     const { eventType, paymentIntentId } = this.verifyWebhookSignatureOrThrow(
       rawBody,
@@ -359,123 +519,7 @@ export class PaymentsService implements OnModuleInit {
     }
 
     if (eventType === 'payment_intent.succeeded') {
-      const now = new Date();
-      const bookingModel: Model<any> =
-        payment.bookingType === 'flight' ? this.flightBookingModel : this.hotelBookingModel;
-
-      const transitionedBooking = await bookingModel.findOneAndUpdate(
-        {
-          _id: payment.bookingId,
-          status: BookingLifecycleStatus.PENDING_PAYMENT,
-          holdExpiresAt: { $gt: now },
-        },
-        {
-          $set: {
-            status: BookingLifecycleStatus.CONFIRMED,
-            confirmedAt: now,
-          },
-        },
-        { new: true },
-      );
-
-      if (!transitionedBooking) {
-        const currentBooking: any = await this.getBookingDocument(
-          payment.bookingType,
-          payment.bookingId.toString(),
-        );
-        if (currentBooking.status === BookingLifecycleStatus.CONFIRMED) {
-          if (payment.status !== 'succeeded') {
-            payment.status = 'succeeded';
-            await payment.save();
-          }
-          return {
-            message: 'Webhook already processed (idempotent); booking is Confirmed.',
-            payment,
-            bookingReference: currentBooking.bookingReference,
-            bookingStatus: currentBooking.status,
-          };
-        }
-
-        payment.status = 'cancelled';
-        await payment.save();
-        // Delegate hold expiration & inventory release to the atomic sweeper so seats/locks are NEVER leaked!
-        await this.sweepExpiredHolds(payment.bookingType);
-        throw new BadRequestException('Payment arrived after hold expired; booking was not confirmed and inventory was released.');
-      }
-
-      payment.status = 'succeeded';
-      await payment.save();
-
-      if (payment.bookingType === 'flight') {
-        await this.flightModel.updateOne(
-          {
-            _id: transitionedBooking.outboundFlightId,
-            'cabins.category': transitionedBooking.cabinCategory,
-          },
-          {
-            $inc: {
-              'cabins.$.heldSeats': -transitionedBooking.seatsReserved,
-              'cabins.$.bookedSeats': transitionedBooking.seatsReserved,
-            },
-          },
-        );
-        if (transitionedBooking.returnFlightId) {
-          await this.flightModel.updateOne(
-            {
-              _id: transitionedBooking.returnFlightId,
-              'cabins.category': transitionedBooking.cabinCategory,
-            },
-            {
-              $inc: {
-                'cabins.$.heldSeats': -transitionedBooking.seatsReserved,
-                'cabins.$.bookedSeats': transitionedBooking.seatsReserved,
-              },
-            },
-          );
-        }
-
-        await this.notificationsService.createNotification({
-          userId: transitionedBooking.userId,
-          title: `Flight Booking Confirmed (${transitionedBooking.bookingReference})`,
-          message: `Your flight booking ${transitionedBooking.bookingReference} is now Confirmed! You can download your e-ticket anytime.`,
-          type: 'booking_confirmed',
-          metadata: {
-            bookingId: transitionedBooking._id.toString(),
-            bookingReference: transitionedBooking.bookingReference,
-          },
-        });
-      } else {
-        await this.roomModel.updateMany(
-          {
-            _id: { $in: transitionedBooking.roomIds },
-            'activeLocks.bookingReference': transitionedBooking.bookingReference,
-          },
-          {
-            $set: {
-              'activeLocks.$.lockType': 'confirmed',
-              'activeLocks.$.expiresAt': null,
-            },
-          },
-        );
-
-        await this.notificationsService.createNotification({
-          userId: transitionedBooking.userId,
-          title: `Hotel Reservation Confirmed (${transitionedBooking.bookingReference})`,
-          message: `Your hotel reservation ${transitionedBooking.bookingReference} is now Confirmed for ${transitionedBooking.nights} night(s).`,
-          type: 'booking_confirmed',
-          metadata: {
-            bookingId: transitionedBooking._id.toString(),
-            bookingReference: transitionedBooking.bookingReference,
-          },
-        });
-      }
-
-      return {
-        message: 'Webhook signature verified: payment succeeded and booking set to Confirmed (PAY-01, FLT-23, HTL-17).',
-        payment,
-        bookingReference: transitionedBooking.bookingReference,
-        bookingStatus: transitionedBooking.status,
-      };
+      return this.confirmPaymentSucceeded(payment);
     }
 
     if (eventType === 'payment_intent.payment_failed') {

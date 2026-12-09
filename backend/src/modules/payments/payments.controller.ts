@@ -69,6 +69,15 @@ export class PaymentsController {
     return this.paymentsService.retryPayment(userId, id);
   }
 
+  @Post('payments/:id/confirm-test')
+  @ApiOperation({
+    summary:
+      'Dev/test-only shortcut confirming a test-mode PaymentIntent for the authenticated booking owner (disabled in production or with live Stripe keys)',
+  })
+  async confirmTestPayment(@CurrentUser('id') userId: string, @Param('id') id: string) {
+    return this.paymentsService.confirmTestPayment(userId, id);
+  }
+
   @Get('payments/:id')
   @ApiOperation({ summary: 'Inspect payment status (PAY-01)' })
   async getPayment(@CurrentUser() user: any, @Param('id') id: string) {
@@ -84,7 +93,7 @@ export class PaymentsController {
   @ApiHeader({
     name: 'stripe-signature',
     required: true,
-    description: 'Stripe webhook HMAC signature (use testStripeSignature returned from POST /api/payments when testing in Swagger)',
+    description: 'Stripe webhook HMAC signature (generate locally via "npm run webhook:sign <paymentIntentId>" or use POST /api/payments/:id/confirm-test in dev)',
   })
   async stripeWebhook(
     @Req() req: RawBodyRequest<Request>,
