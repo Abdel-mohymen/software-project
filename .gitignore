@@ -11,3 +11,5 @@ uploads/*
 coverage/
 .idea/
 .vscode/
+.next/
+frontend/.next/
