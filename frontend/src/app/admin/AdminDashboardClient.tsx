@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Shield, Users, Flag, FileText, Briefcase, PlusCircle, Building2 } from 'lucide-react';
+import { Shield, Users, Flag, FileText, Briefcase, PlusCircle, Building2, BarChart3, Trash2 } from 'lucide-react';
 import { apiFetch, formatMoney } from '@/lib/api';
 
 interface Props {
@@ -19,7 +19,9 @@ export function AdminDashboardClient({
   initialBookings,
   initialAirlines,
 }: Props) {
-  const [tab, setTab] = useState<'accounts' | 'providers' | 'bookings' | 'reports' | 'audit'>('accounts');
+  const [tab, setTab] = useState<'accounts' | 'providers' | 'bookings' | 'reports' | 'audit' | 'analytics'>('accounts');
+  const [analytics, setAnalytics] = useState<any>(null);
+  const [deleteTarget, setDeleteTarget] = useState({ type: 'post', id: '', action: 'delete' });
   const [accounts, setAccounts] = useState(initialAccounts);
   const [reports, setReports] = useState(initialReports);
   const [auditLogs, setAuditLogs] = useState(initialAuditLogs);
@@ -142,6 +144,32 @@ export function AdminDashboardClient({
     }
   };
 
+  const loadAnalytics = async () => {
+    setErr('');
+    try {
+      const res = await apiFetch<any>('/api/admin/analytics');
+      setAnalytics(res);
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  };
+
+  const handleDirectContentDelete = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deleteTarget.id.trim()) return;
+    setErr('');
+    setMsg('');
+    try {
+      await apiFetch(`/api/admin/content/${deleteTarget.type}/${deleteTarget.id.trim()}?mode=${deleteTarget.action}`, {
+        method: 'DELETE',
+      });
+      setMsg(`Content ${deleteTarget.type}/${deleteTarget.id.trim()} marked as ${deleteTarget.action} (GEN-10).`);
+      setDeleteTarget({ ...deleteTarget, id: '' });
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  };
+
   const resolveReport = async (id: string, action: 'dismiss' | 'hide' | 'delete') => {
     try {
       await apiFetch(`/api/admin/reports/${id}`, {
@@ -187,6 +215,7 @@ export function AdminDashboardClient({
           { key: 'bookings', label: 'All Bookings', icon: Briefcase },
           { key: 'reports', label: 'Content Reports', icon: Flag },
           { key: 'audit', label: 'Audit Logs', icon: FileText },
+          { key: 'analytics', label: 'Analytics', icon: BarChart3 },
         ].map((t) => {
           const Icon = t.icon;
           return (
@@ -196,6 +225,7 @@ export function AdminDashboardClient({
                 setTab(t.key as any);
                 if (t.key === 'audit') loadAudit();
                 if (t.key === 'bookings') loadBookings();
+                if (t.key === 'analytics') loadAnalytics();
               }}
               className={`flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-medium transition ${
                 tab === t.key
@@ -363,7 +393,46 @@ export function AdminDashboardClient({
       )}
 
       {tab === 'reports' && (
-        <div className="mt-6 space-y-3">
+        <div className="mt-6 space-y-4">
+          <form onSubmit={handleDirectContentDelete} className="card-editorial flex flex-wrap items-end gap-3">
+            <div className="flex-1 min-w-[140px]">
+              <label className="text-xs text-warm-muted">Content Type</label>
+              <select
+                className="input-field"
+                value={deleteTarget.type}
+                onChange={(e) => setDeleteTarget({ ...deleteTarget, type: e.target.value })}
+              >
+                <option value="post">Blog Post</option>
+                <option value="comment">Comment</option>
+                <option value="review">Hotel Review</option>
+                <option value="itinerary">Public Itinerary</option>
+              </select>
+            </div>
+            <div className="flex-[2] min-w-[200px]">
+              <label className="text-xs text-warm-muted">Target ObjectId (Direct Moderation · GEN-10)</label>
+              <input
+                required
+                className="input-field"
+                placeholder="Paste content ObjectId..."
+                value={deleteTarget.id}
+                onChange={(e) => setDeleteTarget({ ...deleteTarget, id: e.target.value })}
+              />
+            </div>
+            <div className="min-w-[120px]">
+              <label className="text-xs text-warm-muted">Action</label>
+              <select
+                className="input-field"
+                value={deleteTarget.action}
+                onChange={(e) => setDeleteTarget({ ...deleteTarget, action: e.target.value })}
+              >
+                <option value="hide">Hide</option>
+                <option value="delete">Delete</option>
+              </select>
+            </div>
+            <button type="submit" className={deleteTarget.action === 'delete' ? 'btn-danger' : 'btn-secondary'}>
+              <Trash2 className="h-4 w-4" /> {deleteTarget.action === 'delete' ? 'Delete Content' : 'Hide Content'}
+            </button>
+          </form>
           {reports.length === 0 ? (
             <div className="card-editorial text-center text-sm text-warm-muted">No reports submitted.</div>
           ) : (
@@ -409,6 +478,49 @@ export function AdminDashboardClient({
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+      {tab === 'analytics' && (
+        <div className="mt-6 space-y-6">
+          <div className="card-editorial">
+            <h2 className="font-serif text-xl font-semibold">Bookings &amp; Revenue by Provider (BON-01)</h2>
+            {!analytics ? (
+              <p className="mt-3 text-sm text-warm-muted">Loading analytics...</p>
+            ) : (
+              <div className="mt-4 grid gap-6 md:grid-cols-2">
+                <div>
+                  <h3 className="text-sm font-semibold uppercase text-terracotta">Airlines</h3>
+                  <div className="mt-2 space-y-2">
+                    {(analytics.airlines || analytics.flights || []).length === 0 ? (
+                      <p className="text-xs text-warm-muted">No confirmed flight revenue yet.</p>
+                    ) : (
+                      (analytics.airlines || analytics.flights || []).map((row: any, i: number) => (
+                        <div key={i} className="flex items-center justify-between rounded-xl bg-sand/60 px-3 py-2 text-xs">
+                          <span className="font-medium text-espresso">{row.providerName || row._id || 'Airline'}</span>
+                          <span>{row.bookingCount} booking(s) · <strong>{formatMoney(row.totalRevenue)}</strong></span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold uppercase text-olive">Hotels</h3>
+                  <div className="mt-2 space-y-2">
+                    {(analytics.hotels || []).length === 0 ? (
+                      <p className="text-xs text-warm-muted">No confirmed hotel revenue yet.</p>
+                    ) : (
+                      (analytics.hotels || []).map((row: any, i: number) => (
+                        <div key={i} className="flex items-center justify-between rounded-xl bg-sand/60 px-3 py-2 text-xs">
+                          <span className="font-medium text-espresso">{row.providerName || row._id || 'Hotel'}</span>
+                          <span>{row.bookingCount} booking(s) · <strong>{formatMoney(row.totalRevenue)}</strong></span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

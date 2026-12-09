@@ -13,6 +13,7 @@ import {
   DollarSign,
   Plane,
   Building2,
+  ImagePlus,
 } from 'lucide-react';
 import { API_BASE, apiFetch, formatMoney } from '@/lib/api';
 
@@ -43,6 +44,14 @@ export function ItineraryEditorClient({
     amount: 25,
     currency: 'USD',
     note: '',
+  });
+  const [transportForm, setTransportForm] = useState({
+    dayNumber: 1,
+    mode: 'train',
+    fromCity: cities?.[0]?.city_id || 'cairo',
+    toCity: cities?.[1]?.city_id || cities?.[0]?.city_id || 'alexandria',
+    amount: 45,
+    currency: 'USD',
   });
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
@@ -139,6 +148,50 @@ export function ItineraryEditorClient({
     });
     setBudgetForm({ ...budgetForm, note: '' });
     await reload();
+  };
+
+  const addTransportCost = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr('');
+    setMsg('');
+    try {
+      await apiFetch(`/api/itineraries/${itn._id}/transport-costs`, {
+        method: 'POST',
+        body: JSON.stringify({
+          dayNumber: Number(transportForm.dayNumber),
+          mode: transportForm.mode,
+          fromCity: transportForm.fromCity,
+          toCity: transportForm.toCity,
+          amount: Number(transportForm.amount),
+          currency: transportForm.currency,
+        }),
+      });
+      await reload();
+      setMsg('Intercity transport cost added and budget summary recalculated (ITN-16).');
+    } catch (ex: any) {
+      setErr(ex.message);
+    }
+  };
+
+  const uploadActivityPhoto = async (activityId: string, e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setErr('');
+    setMsg('');
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      await apiFetch(`/api/activities/${activityId}/images`, {
+        method: 'POST',
+        body: fd,
+      });
+      await reload();
+      setMsg('Activity image uploaded (ITN-12, GEN-08).');
+    } catch (ex: any) {
+      setErr(ex.message);
+    } finally {
+      e.target.value = '';
+    }
   };
 
   const summary = itn.budgetSummary || { grandTotal: 0, byCategory: {}, displayCurrency };
@@ -259,9 +312,34 @@ export function ItineraryEditorClient({
                 {(itn.activities || [])
                   .filter((a: any) => a.dayId === day._id)
                   .map((a: any) => (
-                    <div key={a._id} className="flex items-center justify-between rounded-lg bg-sand/50 px-3 py-1.5 text-xs">
-                      <span className="font-medium text-espresso">{a.name}</span>
-                      <span className="text-warm-muted">{formatMoney(a.cost, a.currency)}</span>
+                    <div key={a._id} className="rounded-lg bg-sand/50 px-3 py-2 text-xs space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-espresso">{a.name}</span>
+                        <div className="flex items-center gap-3">
+                          <span className="text-warm-muted">{formatMoney(a.cost, a.currency)}</span>
+                          <label className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-olive-dark hover:underline">
+                            <ImagePlus className="h-3.5 w-3.5" /> Photo
+                            <input
+                              type="file"
+                              accept="image/jpeg,image/png"
+                              className="hidden"
+                              onChange={(e) => uploadActivityPhoto(a._id, e)}
+                            />
+                          </label>
+                        </div>
+                      </div>
+                      {(a.images || []).length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {a.images.map((img: any) => (
+                            <img
+                              key={img.imageId || img.url}
+                              src={img.url?.startsWith('http') ? img.url : `${API_BASE}${img.url}`}
+                              alt={a.name}
+                              className="h-10 w-14 rounded object-cover border border-sand-dark"
+                            />
+                          ))}
+                        </div>
+                      )}
                     </div>
                   ))}
               </div>
@@ -314,6 +392,34 @@ export function ItineraryEditorClient({
                   </select>
                 </div>
                 <button type="submit" className="btn-outline w-full">Add Budget Item</button>
+              </form>
+
+              <form onSubmit={addTransportCost} className="card-editorial space-y-3">
+                <h3 className="font-serif text-lg font-semibold">Add Intercity Transport Cost (ITN-16)</h3>
+                <div className="grid grid-cols-2 gap-2">
+                  <select className="input-field" value={transportForm.mode} onChange={(e) => setTransportForm({ ...transportForm, mode: e.target.value })}>
+                    <option value="train">Train</option>
+                    <option value="flight">Flight</option>
+                    <option value="bus">Bus</option>
+                    <option value="car">Car / Transfer</option>
+                  </select>
+                  <input type="number" min={1} className="input-field" placeholder="Day #" value={transportForm.dayNumber} onChange={(e) => setTransportForm({ ...transportForm, dayNumber: Number(e.target.value) })} />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <select className="input-field" value={transportForm.fromCity} onChange={(e) => setTransportForm({ ...transportForm, fromCity: e.target.value })}>
+                    {cities.map((c) => <option key={c.city_id} value={c.city_id}>From: {c.name}</option>)}
+                  </select>
+                  <select className="input-field" value={transportForm.toCity} onChange={(e) => setTransportForm({ ...transportForm, toCity: e.target.value })}>
+                    {cities.map((c) => <option key={c.city_id} value={c.city_id}>To: {c.name}</option>)}
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input type="number" min={0} className="input-field" value={transportForm.amount} onChange={(e) => setTransportForm({ ...transportForm, amount: Number(e.target.value) })} />
+                  <select className="input-field" value={transportForm.currency} onChange={(e) => setTransportForm({ ...transportForm, currency: e.target.value })}>
+                    {currencies.map((c) => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                </div>
+                <button type="submit" className="btn-outline w-full">Add Transport Cost</button>
               </form>
             </>
           )}

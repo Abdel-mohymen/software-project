@@ -483,6 +483,24 @@ export class AdminService {
             totalRevenue: { $sum: '$totalAmount' },
           },
         },
+        {
+          $lookup: {
+            from: 'airlines',
+            localField: '_id',
+            foreignField: '_id',
+            as: 'provider',
+          },
+        },
+        {
+          $project: {
+            _id: 1,
+            bookingCount: 1,
+            totalRevenue: 1,
+            providerName: {
+              $ifNull: [{ $arrayElemAt: ['$provider.name', 0] }, { $toString: '$_id' }],
+            },
+          },
+        },
       ])
       .toArray();
 
@@ -495,6 +513,24 @@ export class AdminService {
             _id: '$hotelId',
             bookingCount: { $sum: 1 },
             totalRevenue: { $sum: '$totalAmount' },
+          },
+        },
+        {
+          $lookup: {
+            from: 'hotels',
+            localField: '_id',
+            foreignField: '_id',
+            as: 'provider',
+          },
+        },
+        {
+          $project: {
+            _id: 1,
+            bookingCount: 1,
+            totalRevenue: 1,
+            providerName: {
+              $ifNull: [{ $arrayElemAt: ['$provider.name', 0] }, { $toString: '$_id' }],
+            },
           },
         },
       ])

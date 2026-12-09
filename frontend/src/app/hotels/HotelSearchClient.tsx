@@ -2,8 +2,10 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { Building2, Star, Search } from 'lucide-react';
+import { Building2, Star, Search, ChevronLeft, ChevronRight } from 'lucide-react';
 import { apiFetch, formatMoney } from '@/lib/api';
+
+const PAGE_SIZE = 6;
 
 export function HotelSearchClient({
   cities,
@@ -25,6 +27,7 @@ export function HotelSearchClient({
     sortBy: initialQuery.sortBy || 'price',
   });
   const [results, setResults] = useState<any>(initialResults);
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -32,6 +35,7 @@ export function HotelSearchClient({
     e.preventDefault();
     setError('');
     setLoading(true);
+    setPage(1);
     try {
       const qs = new URLSearchParams({
         checkInDate: form.checkInDate,
@@ -52,6 +56,14 @@ export function HotelSearchClient({
       setLoading(false);
     }
   };
+
+  const allHotels: any[] = results?.results || [];
+  const totalPages = Math.max(1, Math.ceil(allHotels.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const paginatedHotels = allHotels.slice(
+    (currentPage - 1) * PAGE_SIZE,
+    currentPage * PAGE_SIZE,
+  );
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
@@ -112,49 +124,75 @@ export function HotelSearchClient({
       {results && (
         <div className="mt-8 space-y-4">
           <h2 className="font-serif text-2xl font-semibold text-espresso">
-            Available Hotels ({results.results?.length || 0}) · {results.nights} night(s)
+            Available Hotels ({allHotels.length}) · {results.nights} night(s)
           </h2>
-          {!results.results || results.results.length === 0 ? (
+          {paginatedHotels.length === 0 ? (
             <div className="card-editorial text-center text-sm text-warm-muted">
               No hotels available for these dates and occupancy.
             </div>
           ) : (
-            <div className="grid gap-6 md:grid-cols-2">
-              {results.results.map((h: any) => (
-                <div key={h._id} className="card-editorial flex flex-col justify-between gap-4">
-                  <div>
-                    <div className="flex items-center justify-between">
-                      <span className="badge-sand uppercase">{h.city_id} · {h.starClass}★</span>
-                      <span className="flex items-center gap-1 text-xs font-semibold text-ochre">
-                        <Star className="h-3.5 w-3.5 fill-ochre" />
-                        {h.ratingsCount > 0 ? `${h.averageRating} (${h.ratingsCount})` : 'New'}
-                      </span>
-                    </div>
-                    <h3 className="mt-3 font-serif text-2xl font-semibold text-espresso">{h.name}</h3>
-                    <p className="mt-1 text-xs text-warm-muted">{h.address}</p>
-                    <p className="mt-2 text-xs text-olive">
-                      {h.availableRoomsCount} room(s) free for your stay
-                    </p>
-                  </div>
-
-                  <div className="flex items-center justify-between border-t border-sand pt-4">
+            <>
+              <div className="grid gap-6 md:grid-cols-2">
+                {paginatedHotels.map((h: any) => (
+                  <div key={h._id} className="card-editorial flex flex-col justify-between gap-4">
                     <div>
-                      <div className="text-xs text-warm-muted">From</div>
-                      <div className="font-serif text-2xl font-semibold text-terracotta">
-                        {formatMoney(h.cheapestQualifyingRoomPricePerNight)}
-                        <span className="text-xs font-sans font-normal text-warm-muted"> / night</span>
+                      <div className="flex items-center justify-between">
+                        <span className="badge-sand uppercase">{h.city_id} · {h.starClass}★</span>
+                        <span className="flex items-center gap-1 text-xs font-semibold text-ochre">
+                          <Star className="h-3.5 w-3.5 fill-ochre" />
+                          {h.ratingsCount > 0 ? `${h.averageRating} (${h.ratingsCount})` : 'New'}
+                        </span>
                       </div>
+                      <h3 className="mt-3 font-serif text-2xl font-semibold text-espresso">{h.name}</h3>
+                      <p className="mt-1 text-xs text-warm-muted">{h.address}</p>
+                      <p className="mt-2 text-xs text-olive">
+                        {h.availableRoomsCount} room(s) free for your stay
+                      </p>
                     </div>
-                    <Link
-                      href={`/hotels/${h._id}?checkInDate=${form.checkInDate}&checkOutDate=${form.checkOutDate}`}
-                      className="btn-primary"
-                    >
-                      <Building2 className="h-4 w-4" /> Select Rooms
-                    </Link>
+
+                    <div className="flex items-center justify-between border-t border-sand pt-4">
+                      <div>
+                        <div className="text-xs text-warm-muted">From</div>
+                        <div className="font-serif text-2xl font-semibold text-terracotta">
+                          {formatMoney(h.cheapestQualifyingRoomPricePerNight)}
+                          <span className="text-xs font-sans font-normal text-warm-muted"> / night</span>
+                        </div>
+                      </div>
+                      <Link
+                        href={`/hotels/${h._id}?checkInDate=${form.checkInDate}&checkOutDate=${form.checkOutDate}`}
+                        className="btn-primary"
+                      >
+                        <Building2 className="h-4 w-4" /> Select Rooms
+                      </Link>
+                    </div>
                   </div>
+                ))}
+              </div>
+
+              {totalPages > 1 && (
+                <div className="flex items-center justify-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    disabled={currentPage <= 1}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    className="btn-outline text-xs disabled:opacity-40"
+                  >
+                    <ChevronLeft className="h-4 w-4" /> Previous
+                  </button>
+                  <span className="text-xs font-medium text-warm-muted">
+                    Page {currentPage} of {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={currentPage >= totalPages}
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    className="btn-outline text-xs disabled:opacity-40"
+                  >
+                    Next <ChevronRight className="h-4 w-4" />
+                  </button>
                 </div>
-              ))}
-            </div>
+              )}
+            </>
           )}
         </div>
       )}

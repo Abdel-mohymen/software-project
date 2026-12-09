@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Building2, PlusCircle } from 'lucide-react';
+import { Building2, PlusCircle, CalendarOff, MessageSquareReply } from 'lucide-react';
 import { apiFetch, formatMoney } from '@/lib/api';
 
 export function HotelModeratorClient({
@@ -25,10 +25,19 @@ export function HotelModeratorClient({
     checkInTime: initialHotel?.checkInTime || '14:00',
     checkOutTime: initialHotel?.checkOutTime || '11:00',
   });
+  const [availForm, setAvailForm] = useState({
+    roomId: initialHotel?.rooms?.[0]?._id || '',
+    availStart: '2026-12-10',
+    availEnd: '2027-03-31',
+    blockStart: '',
+    blockEnd: '',
+  });
+  const [replyTargetId, setReplyTargetId] = useState('');
+  const [replyText, setReplyText] = useState('');
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
 
-  if (!user || user.role !== 'hotel_moderator') {
+  if (!user || (user.role !== 'hotel_moderator' && user.role !== 'admin')) {
     return (
       <div className="mx-auto max-w-2xl px-4 py-16 text-center text-warm-muted">
         Hotel Moderator access required.
@@ -50,6 +59,13 @@ export function HotelModeratorClient({
           pricePerNight: Number(roomForm.pricePerNight),
         }),
       });
+      setHotel((prev: any) => ({
+        ...prev,
+        rooms: [...(prev?.rooms || []), created],
+      }));
+      if (!availForm.roomId) {
+        setAvailForm((prev) => ({ ...prev, roomId: created._id }));
+      }
       setMsg(`Room ${created.roomNumber} added (HTL-03)!`);
       setRoomForm({ roomNumber: '', type: 'Deluxe Room', beds: 2, maxOccupancy: 3, pricePerNight: 180 });
     } catch (e: any) {
@@ -79,6 +95,52 @@ export function HotelModeratorClient({
       setErr(e.message);
     }
   };
+
+  const updateRoomAvailability = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!availForm.roomId) {
+      setErr('Select a room first.');
+      return;
+    }
+    setErr('');
+    setMsg('');
+    try {
+      const body: any = {
+        availableRanges: [{ startDate: availForm.availStart, endDate: availForm.availEnd }],
+        blockedRanges:
+          availForm.blockStart && availForm.blockEnd
+            ? [{ startDate: availForm.blockStart, endDate: availForm.blockEnd }]
+            : [],
+      };
+      await apiFetch(`/api/hotels/${hotel._id}/rooms/${availForm.roomId}/availability`, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      });
+      setMsg('Room availability and blocked maintenance dates updated (HTL-05, HTL-06).');
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  };
+
+  const submitReviewReply = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!replyTargetId || !replyText.trim()) return;
+    setErr('');
+    setMsg('');
+    try {
+      await apiFetch(`/api/reviews/${replyTargetId}/reply`, {
+        method: 'POST',
+        body: JSON.stringify({ reply: replyText.trim() }),
+      });
+      setMsg('Reply published on guest review (HTL-26).');
+      setReplyTargetId('');
+      setReplyText('');
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  };
+
+  const roomsList = hotel?.rooms || hotel?.availableRooms || [];
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
@@ -120,6 +182,90 @@ export function HotelModeratorClient({
             </div>
           </div>
           <button type="submit" className="btn-secondary">Update Policies</button>
+        </form>
+      </div>
+
+      <div className="mt-6 grid gap-6 md:grid-cols-2">
+        <form onSubmit={updateRoomAvailability} className="card-editorial space-y-3">
+          <h2 className="flex items-center gap-2 font-serif text-xl font-semibold">
+            <CalendarOff className="h-5 w-5 text-olive" /> Room Availability &amp; Blocked Dates (HTL-05, HTL-06)
+          </h2>
+          {roomsList.length > 0 ? (
+            <select
+              className="input-field"
+              value={availForm.roomId}
+              onChange={(e) => setAvailForm({ ...availForm, roomId: e.target.value })}
+            >
+              <option value="">Select a room...</option>
+              {roomsList.map((r: any) => (
+                <option key={r._id} value={r._id}>Room {r.roomNumber} — {r.type}</option>
+              ))}
+            </select>
+          ) : (
+            <input
+              className="input-field"
+              placeholder="Room ObjectId"
+              value={availForm.roomId}
+              onChange={(e) => setAvailForm({ ...availForm, roomId: e.target.value })}
+            />
+          )}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs text-warm-muted">Bookable From</label>
+              <input type="date" required className="input-field" value={availForm.availStart} onChange={(e) => setAvailForm({ ...availForm, availStart: e.target.value })} />
+            </div>
+            <div>
+              <label className="text-xs text-warm-muted">Bookable Until</label>
+              <input type="date" required className="input-field" value={availForm.availEnd} onChange={(e) => setAvailForm({ ...availForm, availEnd: e.target.value })} />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs text-warm-muted">Blocked Maintenance From (Optional)</label>
+              <input type="date" className="input-field" value={availForm.blockStart} onChange={(e) => setAvailForm({ ...availForm, blockStart: e.target.value })} />
+            </div>
+            <div>
+              <label className="text-xs text-warm-muted">Blocked Until (Optional)</label>
+              <input type="date" className="input-field" value={availForm.blockEnd} onChange={(e) => setAvailForm({ ...availForm, blockEnd: e.target.value })} />
+            </div>
+          </div>
+          <button type="submit" className="btn-outline w-full">Save Room Schedule</button>
+        </form>
+
+        <form onSubmit={submitReviewReply} className="card-editorial space-y-3">
+          <h2 className="flex items-center gap-2 font-serif text-xl font-semibold">
+            <MessageSquareReply className="h-5 w-5 text-terracotta" /> Reply to Guest Review (HTL-26)
+          </h2>
+          {(hotel?.recentReviews || []).length > 0 ? (
+            <select
+              className="input-field"
+              value={replyTargetId}
+              onChange={(e) => setReplyTargetId(e.target.value)}
+            >
+              <option value="">Select a guest review...</option>
+              {hotel.recentReviews.map((rev: any) => (
+                <option key={rev._id} value={rev._id}>
+                  {rev.rating}★ — {String(rev.comment || '').slice(0, 50)}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              className="input-field"
+              placeholder="Review ObjectId"
+              value={replyTargetId}
+              onChange={(e) => setReplyTargetId(e.target.value)}
+            />
+          )}
+          <textarea
+            rows={3}
+            required
+            className="input-field text-sm"
+            placeholder="Write your official hotel management reply..."
+            value={replyText}
+            onChange={(e) => setReplyText(e.target.value)}
+          />
+          <button type="submit" className="btn-secondary w-full">Post Reply</button>
         </form>
       </div>
 

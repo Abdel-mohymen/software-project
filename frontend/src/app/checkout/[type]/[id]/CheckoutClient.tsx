@@ -2,8 +2,86 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ShieldCheck, Clock, CreditCard, CheckCircle2 } from 'lucide-react';
+import { ShieldCheck, Clock, CreditCard, CheckCircle2, Luggage, CalendarClock } from 'lucide-react';
 import { apiFetch, formatMoney } from '@/lib/api';
+
+function PolicyDetailsView({ policies, bookingType }: { policies: any; bookingType: 'flight' | 'hotel' }) {
+  if (!policies || Object.keys(policies).length === 0) {
+    return (
+      <p className="text-xs text-warm-muted">
+        Standard provider booking terms and cancellation rules apply.
+      </p>
+    );
+  }
+
+  const tiers: any[] = Array.isArray(policies.cancellationTiers)
+    ? policies.cancellationTiers
+    : Array.isArray(policies.cancellationPolicy)
+      ? policies.cancellationPolicy
+      : [];
+
+  return (
+    <div className="grid gap-4 sm:grid-cols-2">
+      {bookingType === 'flight' && policies.baggagePolicy && (
+        <div className="rounded-xl border border-sand-dark bg-ivory p-4 text-xs space-y-1.5">
+          <div className="flex items-center gap-1.5 font-semibold text-espresso">
+            <Luggage className="h-4 w-4 text-terracotta" /> Baggage Allowance
+          </div>
+          <p className="text-warm-muted">
+            Included checked bags: <strong>{policies.baggagePolicy.includedCheckedBags ?? 1}</strong>{' '}
+            ({policies.baggagePolicy.maxWeightKg ?? 23} kg max)
+          </p>
+          <p className="text-warm-muted">
+            Extra bag fee: <strong>{formatMoney(policies.baggagePolicy.extraBagPrice ?? 35)}</strong> · Max{' '}
+            {policies.baggagePolicy.maxExtraBagsPerPassenger ?? 2} extra bag(s) per passenger
+          </p>
+        </div>
+      )}
+
+      {bookingType === 'hotel' && (policies.checkInTime || policies.checkOutTime) && (
+        <div className="rounded-xl border border-sand-dark bg-ivory p-4 text-xs space-y-1.5">
+          <div className="flex items-center gap-1.5 font-semibold text-espresso">
+            <CalendarClock className="h-4 w-4 text-olive" /> Check-in &amp; Check-out
+          </div>
+          <p className="text-warm-muted">
+            Check-in from: <strong>{policies.checkInTime || '14:00'}</strong>
+          </p>
+          <p className="text-warm-muted">
+            Check-out by: <strong>{policies.checkOutTime || '12:00'}</strong>
+          </p>
+        </div>
+      )}
+
+      <div className="rounded-xl border border-sand-dark bg-ivory p-4 text-xs space-y-1.5 sm:col-span-2">
+        <div className="font-semibold text-espresso">Cancellation &amp; Refund Tiers</div>
+        {tiers.length > 0 ? (
+          <ul className="space-y-1 text-warm-muted">
+            {tiers.map((t: any, idx: number) => (
+              <li key={idx} className="flex items-center justify-between border-b border-sand pb-1 last:border-0">
+                <span>
+                  {t.hoursBeforeDeparture !== undefined
+                    ? `Cancel >= ${t.hoursBeforeDeparture}h before departure`
+                    : t.hoursBeforeCheckIn !== undefined
+                      ? `Cancel >= ${t.hoursBeforeCheckIn}h before check-in`
+                      : t.daysBeforeCheckIn !== undefined
+                        ? `Cancel >= ${t.daysBeforeCheckIn} day(s) before check-in`
+                        : t.label || `Tier ${idx + 1}`}
+                </span>
+                <strong className="text-olive-dark">{t.refundPercentage ?? t.refundPercent ?? 0}% refund</strong>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-warm-muted">
+            {typeof policies.cancellationPolicy === 'string'
+              ? policies.cancellationPolicy
+              : 'Refund amount is calculated automatically according to provider cancellation tiers.'}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export function CheckoutClient({
   bookingType,
@@ -86,8 +164,25 @@ export function CheckoutClient({
       });
       setPayment(res.payment);
       setMsg(
-        `Stripe PaymentIntent created (${res.payment.stripePaymentIntentId}). Complete via Stripe webhook verification.`,
+        `Stripe PaymentIntent created (${res.payment.stripePaymentIntentId}). Click "Complete Test Payment" below to confirm your booking.`,
       );
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleInstantTestPay = async () => {
+    if (!payment?._id) return;
+    setErr('');
+    setLoading(true);
+    try {
+      const res = await apiFetch<any>(`/api/payments/${payment._id}/confirm-test`, {
+        method: 'POST',
+      });
+      setBooking((prev: any) => ({ ...prev, status: 'Confirmed' }));
+      setMsg(res.message || 'Test payment confirmed and booking finalized!');
     } catch (e: any) {
       setErr(e.message);
     } finally {
@@ -147,7 +242,7 @@ export function CheckoutClient({
           <p className="mt-1 text-sm text-warm-muted">
             Reference <strong>{booking.bookingReference}</strong> is now confirmed and paid.
           </p>
-          <Link href="/bookings" className="btn-primary mt-6">
+          <Link href="/bookings" className="btn-primary mt-6 inline-flex">
             Go to My Trips &amp; E-Ticket
           </Link>
         </div>
@@ -170,15 +265,11 @@ export function CheckoutClient({
           </div>
 
           {/* Step 1: Mandatory Provider Policy Acceptance (PAY-02) */}
-          <div className="card-editorial space-y-3">
+          <div className="card-editorial space-y-4">
             <h2 className="flex items-center gap-2 font-serif text-xl font-semibold">
               <ShieldCheck className="h-5 w-5 text-olive" /> 1. Review &amp; Accept Provider Policies (PAY-02)
             </h2>
-            <div className="rounded-xl bg-sand/60 p-4 text-xs text-warm-muted">
-              <pre className="whitespace-pre-wrap font-sans">
-                {JSON.stringify(initialPolicies?.policies || {}, null, 2)}
-              </pre>
-            </div>
+            <PolicyDetailsView policies={initialPolicies?.policies} bookingType={bookingType} />
             <label className="flex items-center gap-2.5 text-sm text-espresso">
               <input
                 type="checkbox"
@@ -202,7 +293,7 @@ export function CheckoutClient({
               <CreditCard className="h-5 w-5 text-terracotta" /> 2. Stripe Test Mode Payment (PAY-01)
             </h2>
             <p className="text-xs text-warm-muted">
-              No raw card numbers are ever stored on our backend. Payment outcome is verified via signed Stripe webhook.
+              No raw card numbers are ever stored on our backend. Payment confirmation runs the atomic inventory transition and notification pipeline.
             </p>
             {!payment ? (
               <button
@@ -210,27 +301,51 @@ export function CheckoutClient({
                 disabled={!policyAccepted || loading || secondsLeft === 0}
                 className="btn-primary"
               >
-                {loading ? 'Creating PaymentIntent...' : 'Create Stripe PaymentIntent'}
+                {loading ? 'Creating PaymentIntent...' : 'Proceed to Payment'}
               </button>
             ) : (
-              <form onSubmit={handleVerifyWebhook} className="space-y-3 rounded-xl bg-sand/60 p-4">
-                <p className="text-xs font-mono text-espresso">
-                  PaymentIntent ID: <strong>{payment.stripePaymentIntentId}</strong>
-                </p>
-                <p className="text-xs text-warm-muted">
-                  Run <code className="rounded bg-ivory px-1.5 py-0.5">npm run webhook:sign {payment.stripePaymentIntentId}</code> in backend terminal and paste the generated <code>stripe-signature</code> header below to verify webhook delivery:
-                </p>
-                <input
-                  required
-                  className="input-field font-mono text-xs"
-                  placeholder="t=...,v1=..."
-                  value={signatureInput}
-                  onChange={(e) => setSignatureInput(e.target.value)}
-                />
-                <button type="submit" disabled={loading} className="btn-primary">
-                  Verify Signed Webhook &amp; Confirm Booking
-                </button>
-              </form>
+              <div className="space-y-4 rounded-xl bg-sand/60 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-mono text-espresso">
+                      PaymentIntent: <strong>{payment.stripePaymentIntentId}</strong>
+                    </p>
+                    <p className="text-xs text-warm-muted">
+                      Test mode active — confirm instantly below without leaving the browser.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleInstantTestPay}
+                    disabled={loading || secondsLeft === 0}
+                    className="btn-primary"
+                  >
+                    <CheckCircle2 className="h-4 w-4" />
+                    {loading ? 'Confirming...' : `Pay ${formatMoney(booking.totalAmount, booking.currency)} (Test Mode)`}
+                  </button>
+                </div>
+
+                <details className="rounded-lg border border-sand-dark bg-ivory p-3 text-xs">
+                  <summary className="cursor-pointer font-medium text-warm-muted">
+                    Advanced: Verify Signed Stripe Webhook Manually (CLI)
+                  </summary>
+                  <form onSubmit={handleVerifyWebhook} className="mt-3 space-y-2">
+                    <p className="text-warm-muted">
+                      Or run <code className="rounded bg-sand px-1.5 py-0.5">npm run webhook:sign {payment.stripePaymentIntentId}</code> in the backend terminal and paste the signature below:
+                    </p>
+                    <input
+                      required
+                      className="input-field font-mono text-xs"
+                      placeholder="t=...,v1=..."
+                      value={signatureInput}
+                      onChange={(e) => setSignatureInput(e.target.value)}
+                    />
+                    <button type="submit" disabled={loading} className="btn-outline text-xs">
+                      Verify Signed Webhook
+                    </button>
+                  </form>
+                </details>
+              </div>
             )}
           </div>
         </div>

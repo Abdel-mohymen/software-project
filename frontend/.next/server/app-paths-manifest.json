@@ -1,0 +1,11 @@
+{
+  "/itineraries/public/page": "app/itineraries/public/page.js",
+  "/flights/page": "app/flights/page.js",
+  "/hotels/page": "app/hotels/page.js",
+  "/page": "app/page.js",
+  "/bookings/page": "app/bookings/page.js",
+  "/itineraries/page": "app/itineraries/page.js",
+  "/admin/page": "app/admin/page.js",
+  "/blog/page": "app/blog/page.js",
+  "/profile/page": "app/profile/page.js"
+}

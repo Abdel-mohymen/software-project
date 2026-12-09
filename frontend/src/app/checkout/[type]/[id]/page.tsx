@@ -1,4 +1,5 @@
 import React from 'react';
+import { redirect } from 'next/navigation';
 import { serverFetchAuth } from '@/lib/server-api';
 import { CheckoutClient } from './CheckoutClient';
 
@@ -9,6 +10,11 @@ export default async function CheckoutPage({
 }: {
   params: { type: 'flight' | 'hotel'; id: string };
 }) {
+  const me = await serverFetchAuth<any>('/api/auth/me');
+  if (!me) {
+    redirect(`/login?next=/checkout/${params.type}/${params.id}`);
+  }
+
   const bookingEndpoint =
     params.type === 'flight'
       ? `/api/flight-bookings/${params.id}`

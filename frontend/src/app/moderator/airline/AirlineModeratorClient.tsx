@@ -38,7 +38,13 @@ export function AirlineModeratorClient({
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
 
-  if (!user || user.role !== 'airline_moderator') {
+  const [cancelTiers, setCancelTiers] = useState([
+    { daysBeforeDeparture: 7, refundPercentage: 100 },
+    { daysBeforeDeparture: 2, refundPercentage: 50 },
+    { daysBeforeDeparture: 0, refundPercentage: 0 },
+  ]);
+
+  if (!user || (user.role !== 'airline_moderator' && user.role !== 'admin')) {
     return (
       <div className="mx-auto max-w-2xl px-4 py-16 text-center text-warm-muted">
         Airline Moderator access required.
@@ -97,6 +103,27 @@ export function AirlineModeratorClient({
       });
       setAirline(updated);
       setMsg('Baggage policy updated (FLT-08).');
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  };
+
+  const saveCancellationPolicy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr('');
+    setMsg('');
+    try {
+      const updated = await apiFetch(`/api/airlines/${airline._id}/cancellation-policy`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          tiers: cancelTiers.map((t) => ({
+            daysBeforeDeparture: Number(t.daysBeforeDeparture),
+            refundPercentage: Number(t.refundPercentage),
+          })),
+        }),
+      });
+      setAirline(updated);
+      setMsg('Airline cancellation tiers updated (FLT-09).');
     } catch (e: any) {
       setErr(e.message);
     }
@@ -209,6 +236,46 @@ export function AirlineModeratorClient({
           )}
         </div>
       </div>
+      <form onSubmit={saveCancellationPolicy} className="mt-6 card-editorial space-y-3">
+        <h2 className="font-serif text-xl font-semibold">Airline Cancellation Policy Tiers (FLT-09)</h2>
+        <div className="grid gap-3 md:grid-cols-3">
+          {cancelTiers.map((tier, idx) => (
+            <div key={idx} className="rounded-xl bg-sand/60 p-3 space-y-2 text-xs">
+              <div className="font-semibold text-espresso">Tier #{idx + 1}</div>
+              <label className="block text-warm-muted">
+                Days Before Departure
+                <input
+                  type="number"
+                  min={0}
+                  className="input-field mt-1"
+                  value={tier.daysBeforeDeparture}
+                  onChange={(e) =>
+                    setCancelTiers((prev) =>
+                      prev.map((t, i) => (i === idx ? { ...t, daysBeforeDeparture: Number(e.target.value) } : t)),
+                    )
+                  }
+                />
+              </label>
+              <label className="block text-warm-muted">
+                Refund %
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  className="input-field mt-1"
+                  value={tier.refundPercentage}
+                  onChange={(e) =>
+                    setCancelTiers((prev) =>
+                      prev.map((t, i) => (i === idx ? { ...t, refundPercentage: Number(e.target.value) } : t)),
+                    )
+                  }
+                />
+              </label>
+            </div>
+          ))}
+        </div>
+        <button type="submit" className="btn-outline">Save Cancellation Tiers</button>
+      </form>
     </div>
   );
 }

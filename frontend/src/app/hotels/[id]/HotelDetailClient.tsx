@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Star, Heart, Lock, CheckCircle2 } from 'lucide-react';
 import { apiFetch, formatMoney } from '@/lib/api';
@@ -18,10 +18,32 @@ export function HotelDetailClient({
   const [checkInDate, setCheckInDate] = useState(initialCheckIn);
   const [checkOutDate, setCheckOutDate] = useState(initialCheckOut);
   const [rooms, setRooms] = useState<any[]>(hotel?.availableRooms || []);
+  const [reviews, setReviews] = useState<any[]>(hotel?.recentReviews || []);
+  const [eligibleBookings, setEligibleBookings] = useState<any[]>([]);
+  const [selectedBookingId, setSelectedBookingId] = useState('');
+  const [rating, setRating] = useState(5);
+  const [comment, setComment] = useState('');
   const [selected, setSelected] = useState<Record<string, { adults: number; children: number }>>({});
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!hotel?._id) return;
+    apiFetch<any>('/api/hotel-bookings')
+      .then((data) => {
+        const past = (data?.past || []).filter(
+          (b: any) =>
+            b.status === 'Completed' &&
+            (b.hotelId?._id === hotel._id || b.hotelId === hotel._id),
+        );
+        setEligibleBookings(past);
+        if (past.length > 0) setSelectedBookingId(past[0]._id);
+      })
+      .catch(() => {
+        // Guest user (not signed in)
+      });
+  }, [hotel?._id]);
 
   if (!hotel) {
     return <div className="mx-auto max-w-3xl px-4 py-16 text-center text-warm-muted">Hotel not found.</div>;
@@ -88,6 +110,25 @@ export function HotelDetailClient({
         body: JSON.stringify({ targetType: 'hotel', targetId: hotel._id }),
       });
       setMsg('Saved hotel to your favourites (BON-02)!');
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  };
+
+  const submitReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedBookingId) return;
+    setErr('');
+    setMsg('');
+    try {
+      const created = await apiFetch<any>(`/api/hotel-bookings/${selectedBookingId}/review`, {
+        method: 'POST',
+        body: JSON.stringify({ rating: Number(rating), comment }),
+      });
+      setReviews((prev) => [created.review || created, ...prev]);
+      setComment('');
+      setRating(5);
+      setMsg('Thank you! Your review has been published (HTL-23).');
     } catch (e: any) {
       setErr(e.message);
     }
@@ -204,17 +245,63 @@ export function HotelDetailClient({
 
         <div className="mt-10 border-t border-sand-dark pt-6">
           <h2 className="flex items-center gap-2 font-serif text-xl font-semibold">
-            <Star className="h-5 w-5 fill-ochre text-ochre" /> Guest Reviews ({hotel.ratingsCount || 0})
+            <Star className="h-5 w-5 fill-ochre text-ochre" /> Guest Reviews ({reviews.length || hotel.ratingsCount || 0})
           </h2>
+
+          {eligibleBookings.length > 0 ? (
+            <form onSubmit={submitReview} className="mt-4 space-y-3 rounded-xl border border-sand-dark bg-sand/40 p-4">
+              <div className="text-sm font-semibold text-espresso">Write a Verified Guest Review (HTL-23)</div>
+              <div className="flex flex-wrap gap-3">
+                <select
+                  className="input-field max-w-xs text-xs"
+                  value={selectedBookingId}
+                  onChange={(e) => setSelectedBookingId(e.target.value)}
+                >
+                  {eligibleBookings.map((b) => (
+                    <option key={b._id} value={b._id}>
+                      Stay {b.bookingReference} ({String(b.checkInDate).slice(0, 10)})
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="input-field w-28 text-xs"
+                  value={rating}
+                  onChange={(e) => setRating(Number(e.target.value))}
+                >
+                  {[5, 4, 3, 2, 1].map((n) => (
+                    <option key={n} value={n}>{n} / 5 ★</option>
+                  ))}
+                </select>
+              </div>
+              <textarea
+                required
+                rows={3}
+                className="input-field text-sm"
+                placeholder="Tell future travelers about your stay..."
+                value={comment}
+                onChange={(e) => setComment(e.target.value)}
+              />
+              <button type="submit" className="btn-primary text-xs">
+                Publish Review
+              </button>
+            </form>
+          ) : (
+            <p className="mt-2 text-xs text-warm-muted">
+              Only travelers with a <strong>Completed</strong> stay at this hotel can submit a verified review (HTL-23).
+            </p>
+          )}
+
           <div className="mt-4 space-y-3">
-            {(hotel.recentReviews || []).length === 0 ? (
+            {reviews.length === 0 ? (
               <p className="text-sm text-warm-muted">No reviews submitted yet.</p>
             ) : (
-              hotel.recentReviews.map((rev: any) => (
+              reviews.map((rev: any) => (
                 <div key={rev._id} className="rounded-xl bg-sand/50 p-4 text-sm">
                   <div className="flex items-center justify-between">
                     <span className="font-semibold text-espresso">Rating: {rev.rating}/5 ★</span>
-                    <span className="text-xs text-warm-muted">{new Date(rev.createdAt).toLocaleDateString()}</span>
+                    <span className="text-xs text-warm-muted">
+                      {rev.createdAt ? new Date(rev.createdAt).toLocaleDateString() : 'Just now'}
+                    </span>
                   </div>
                   <p className="mt-1 text-warm-muted">{rev.comment}</p>
                   {rev.moderatorReply && (
